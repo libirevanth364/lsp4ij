@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -70,6 +72,33 @@ public class ServerStopPendingRequestsTest extends UsefulTestCase {
         serverDefinition.crash();
 
         assertCompletedAndRequestedAgain(file, hover);
+    }
+
+    public void testUnexpectedServerStopIsReportedInStartErrorNotificationGroup() throws Exception {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC,
+                new Notifications() {
+                    @Override
+                    public void notify(@NotNull Notification notification) {
+                        notifications.add(notification);
+                    }
+                });
+
+        var file = myFixture.configureByText("main.foo", "content");
+        connect(file);
+        serverDefinition.crash();
+
+        PlatformTestUtil.waitWithEventsDispatching("The unexpected stop must be reported with a notification",
+                () -> notifications.stream()
+                        .anyMatch(notification -> "Cannot start server".equals(notification.getSubtitle())),
+                10);
+        var notification = notifications.stream()
+                .filter(candidate -> "Cannot start server".equals(candidate.getSubtitle()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("The server was stopped unexpectedly.", notification.getContent());
+        assertEquals("Cannot start server", notification.getSubtitle());
+        assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
     }
 
     private void assertCompletedAndRequestedAgain(@NotNull PsiFile file,
